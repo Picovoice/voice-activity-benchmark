@@ -171,9 +171,9 @@ Measured on an Ubuntu 22.04 machine with an AMD CPU (`AMD Ryzen 9 5900X (12) @ 3
 
 | Engine | Language |   RTF    |
 |:------:|:--------:|:--------:|
-| Cobra  |    C     | 0.000399 |
-| Cobra  |  Python  | 0.00171  |
-| Silero |  Python  | 0.00429  |
+| Cobra  |    C     | 0.000234 |
+| Cobra  |  Python  | 0.00217  |
+| Silero |  Python  | 0.00357  |
 
 #### Cobra Real-Time Factor
 
