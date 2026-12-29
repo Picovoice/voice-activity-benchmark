@@ -1,5 +1,6 @@
 matplotlib==3.10.6
 numpy==2.3.3
+onnxruntime==1.32.0
 pvcobra==4.0.0
 setuptools==80.9.0
 silero-vad==6.3.0
