@@ -1,3 +1,15 @@
+#
+# Copyright 2024-2026 Picovoice Inc.
+#
+# You may not use this file except in compliance with the license.
+# A copy of the license is located in the "LICENSE" file accompanying this source.
+#
+# Unless required by applicable law or agreed to in writing, software distributed
+# under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+# CONDITIONS OF ANY KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations under the License.
+#
+
 import argparse
 import time
 
@@ -11,37 +23,42 @@ from engine import (
 from mixer import DEFAULT_SAMPLERATE
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument('--wav_path', required=True)
-    parser.add_argument('--engine', choices=[x.value for x in Engines])
-    parser.add_argument('--access_key', default=None)
+    parser.add_argument('--wav-path', required=True)
+    parser.add_argument('--engine', choices=[x.value for x in Engines], required=True)
+    parser.add_argument('--pv-access-key', default=None, help='Picovoice AccessKey, only required for Cobra')
     args = parser.parse_args()
 
-    wav_path = args.wav_path
-    engine = args.engine
-    access_key = args.access_key
+    engine_type = Engines(args.engine)
+    if engine_type is Engines.COBRA and args.pv_access_key is None:
+        parser.error('`--pv-access-key` is required for %s' % engine_type.value)
 
-    pcm, sample_rate = soundfile.read(wav_path, dtype=np.int16)
-    model = Engine.create(Engines(engine), threshold=0, access_key=access_key)
+    pcm, sample_rate = soundfile.read(args.wav_path, dtype=np.int16)
+    if sample_rate != DEFAULT_SAMPLERATE:
+        parser.error('expected a sample rate of %d but got %d' % (DEFAULT_SAMPLERATE, sample_rate))
+    if pcm.ndim != 1:
+        parser.error('expected single-channel audio')
 
-    assert sample_rate == DEFAULT_SAMPLERATE
+    engine = Engine.create(engine_type, threshold=0, pv_access_key=args.pv_access_key)
 
-    frame_length = model.frame_length()
-    frame_count = pcm.size // frame_length
+    frame_length = engine.frame_length()
+    num_frames = pcm.size // frame_length
+    if num_frames == 0:
+        parser.error('audio is shorter than one frame')
 
-    total_cpu_time_sec = 0.0
-    total_processed_time_sec = 0.0
-    for i in range(frame_count):
-        _pcm = pcm[i * frame_length: (i + 1) * frame_length]
-        start_time = time.monotonic()
-        model.process(_pcm, i)
-        end_time = time.monotonic()
+    processing_sec = 0.0
+    for i in range(num_frames):
+        frame = pcm[(i * frame_length):((i + 1) * frame_length)]
 
-        total_cpu_time_sec += (end_time - start_time)
-        total_processed_time_sec += (frame_length / DEFAULT_SAMPLERATE)
-    real_time_factor = total_cpu_time_sec / total_processed_time_sec
-    print(f"{engine} real-time factor is {real_time_factor}\n")
+        start_sec = time.perf_counter()
+        engine.process(frame, i)
+        processing_sec += time.perf_counter() - start_sec
+
+    engine.release()
+
+    audio_sec = (num_frames * frame_length) / DEFAULT_SAMPLERATE
+    print('%s real-time factor: %.6f' % (engine_type.value, processing_sec / audio_sec))
 
 
 if __name__ == '__main__':

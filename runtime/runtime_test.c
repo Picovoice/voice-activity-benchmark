@@ -10,7 +10,7 @@
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/time.h>
+#include <time.h>
 
 #include <dlfcn.h>
 
@@ -39,7 +39,8 @@ static void print_dl_error(const char *message) {
 static struct option long_options[] = {
         {"library_path", required_argument, NULL, 'l'},
         {"access_key",   required_argument, NULL, 'a'},
-        {"wav_path",     required_argument, NULL, 'w'}
+        {"wav_path",     required_argument, NULL, 'w'},
+        {NULL,           0,                 NULL, 0}
 };
 
 void print_usage(const char *program_name) {
@@ -151,7 +152,7 @@ int main(int argc, char *argv[]) {
     }
 
     pv_cobra_t *cobra = NULL;
-    pv_status_t status = pv_cobra_init_func(access_key, "best", &cobra);
+    pv_status_t status = pv_cobra_init_func(access_key, "cpu:1", &cobra);
     if (status != PV_STATUS_SUCCESS) {
         fprintf(stderr, "failed to init with '%s'", pv_status_to_string_func(status));
         exit(1);
@@ -168,18 +169,18 @@ int main(int argc, char *argv[]) {
     while ((int32_t) drwav_read_pcm_frames_s16(&f, pv_cobra_frame_length_func(), pcm) == pv_cobra_frame_length_func()) {
         float is_voiced = 0.f;
 
-        struct timeval before, after;
+        struct timespec before, after;
 
-        gettimeofday(&before, NULL);
+        clock_gettime(CLOCK_MONOTONIC, &before);
         status = pv_cobra_process_func(cobra, pcm, &is_voiced);
-        gettimeofday(&after, NULL);
+        clock_gettime(CLOCK_MONOTONIC, &after);
 
         if (status != PV_STATUS_SUCCESS) {
-            fprintf(stderr, "failed to process with '%s'", pv_status_to_string_func(status));
+            fprintf(stderr, "failed to process with '%s'\n", pv_status_to_string_func(status));
             exit(1);
         }
 
-        total_cpu_time_usec += (after.tv_sec - before.tv_sec) * 1e6 + (after.tv_usec - before.tv_usec);
+        total_cpu_time_usec += (after.tv_sec - before.tv_sec) * 1e6 + (after.tv_nsec - before.tv_nsec) / 1e3;
         total_processed_time_usec += (frame_length * 1e6) / sample_rate;
     }
 

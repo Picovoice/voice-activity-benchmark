@@ -1,18 +1,14 @@
-#
-# Copyright 2021 Picovoice Inc.
-#
-# You may not use this file except in compliance with the license.
-# A copy of the license is located in the "LICENSE" file accompanying this source.
-#
-# Unless required by applicable law or agreed to in writing, software distributed
-# under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-# CONDITIONS OF ANY KIND, either express or implied. See the License for the
-# specific language governing permissions and limitations under the License.
-#
-
+import csv
 import os
+from typing import (
+    Dict,
+    List,
+    Sequence,
+    Tuple
+)
 
 import matplotlib.pyplot as plt
+import numpy as np
 from matplotlib.ticker import (
     AutoMinorLocator,
     MultipleLocator
@@ -20,49 +16,107 @@ from matplotlib.ticker import (
 
 from engine import Engines
 
+RESULTS_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'results')
+PLOTS_FOLDER = os.path.join(RESULTS_FOLDER, 'plots')
 
-def plot_roc_chart():
-    engine_true_detects = dict([(e.value, [1]) for e in Engines])
-    engine_false_alarms = dict([(e.value, [1]) for e in Engines])
+TABLE_FALSE_POSITIVE_RATES = (0.01, 0.05)
 
-    for engine in Engines:
-        engine = engine.value
+Results = Dict[Engines, Tuple[List[float], List[float]]]
 
-        with open(os.path.join(os.path.dirname(__file__), 'benchmark_%s.csv' % engine), 'r') as f:
-            for line in f.readlines():
-                true_detect, false_alarm = [float(x) for x in line.strip('\n').split(', ')]
-                engine_true_detects[engine].append(true_detect)
-                engine_false_alarms[engine].append(false_alarm)
 
-        engine_true_detects[engine].append(0)
-        engine_false_alarms[engine].append(0)
+def load_results(engine: Engines) -> Tuple[List[float], List[float]]:
+    true_positive_rates = [1.0]
+    false_positive_rates = [1.0]
 
+    with open(os.path.join(RESULTS_FOLDER, '%s.csv' % engine.value), 'r', newline='') as f:
+        for row in csv.DictReader(f):
+            true_positive_rates.append(float(row['true_positive_rate']))
+            false_positive_rates.append(float(row['false_positive_rate']))
+
+    true_positive_rates.append(0.0)
+    false_positive_rates.append(0.0)
+
+    return true_positive_rates, false_positive_rates
+
+
+def plot_roc(
+        results: Results,
+        path: str,
+        xlim: Tuple[float, float],
+        ylim: Tuple[float, float],
+        xtick: float,
+        ytick: float) -> None:
     fig, ax = plt.subplots()
-    for engine in Engines:
-        engine = engine.value
-        ax.plot(engine_false_alarms[engine], engine_true_detects[engine])
 
-    ax.plot(ax.get_xlim(), ax.get_ylim(), ls="--", c=".3")
+    for engine, (true_positive_rates, false_positive_rates) in results.items():
+        ax.plot(false_positive_rates, true_positive_rates, label=engine.value)
+    ax.plot([0, 1], [0, 1], ls='--', c='.3')
 
-    ax.legend([e.value for e in Engines])
-
+    ax.legend(loc='lower right')
     ax.set_title('ROC for VAD Engines')
-    ax.set_xlabel("False Positive Rate")
-    ax.set_ylabel("True Positive Rate")
+    ax.set_xlabel('False Positive Rate')
+    ax.set_ylabel('True Positive Rate')
 
-    ax.set_ylim(0, 1)
-    ax.set_xlim(0, 1)
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
 
-    ax.xaxis.set_major_locator(MultipleLocator(0.1))
-    ax.yaxis.set_major_locator(MultipleLocator(0.1))
+    ax.xaxis.set_major_locator(MultipleLocator(xtick))
+    ax.yaxis.set_major_locator(MultipleLocator(ytick))
     ax.xaxis.set_minor_locator(AutoMinorLocator(2))
     ax.yaxis.set_minor_locator(AutoMinorLocator(2))
     ax.grid(which='major', color='#CCCCCC', linestyle='--')
     ax.grid(which='minor', color='#CCCCCC', linestyle=':')
 
     fig.tight_layout()
-    plt.show()
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+
+    print('saved plot to `%s`' % path)
+
+
+def true_positive_rate_at(
+        true_positive_rates: Sequence[float],
+        false_positive_rates: Sequence[float],
+        target: float) -> float:
+    best: Dict[float, float] = dict()
+    for tpr, fpr in zip(true_positive_rates, false_positive_rates):
+        best[fpr] = max(tpr, best.get(fpr, 0.0))
+
+    x = sorted(best.keys())
+    return float(np.interp(target, x, [best[fpr] for fpr in x]))
+
+
+def print_table(results: Results) -> None:
+    print('\n| Engine | %s |' % ' | '.join('TPR at %g%% FPR' % (x * 100) for x in TABLE_FALSE_POSITIVE_RATES))
+    print('|:---:|%s' % (':---:|' * len(TABLE_FALSE_POSITIVE_RATES)))
+    for engine, (true_positive_rates, false_positive_rates) in results.items():
+        values = [
+            true_positive_rate_at(true_positive_rates, false_positive_rates, x) for x in TABLE_FALSE_POSITIVE_RATES]
+        print('| %s | %s |' % (engine.value, ' | '.join('%.1f%%' % (x * 100) for x in values)))
+
+
+def main() -> None:
+    os.makedirs(PLOTS_FOLDER, exist_ok=True)
+
+    results = dict((engine, load_results(engine)) for engine in Engines)
+
+    plot_roc(
+        results,
+        path=os.path.join(PLOTS_FOLDER, 'roc.png'),
+        xlim=(0, 1),
+        ylim=(0, 1),
+        xtick=0.1,
+        ytick=0.1)
+    plot_roc(
+        results,
+        path=os.path.join(PLOTS_FOLDER, 'roc_zoomed.png'),
+        xlim=(0, 0.05),
+        ylim=(0.5, 1),
+        xtick=0.01,
+        ytick=0.1)
+
+    print_table(results)
 
 
 if __name__ == '__main__':
-    plot_roc_chart()
+    main()

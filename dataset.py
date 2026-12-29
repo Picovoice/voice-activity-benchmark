@@ -1,104 +1,81 @@
-#
-# Copyright 2021 Picovoice Inc.
-#
-# You may not use this file except in compliance with the license.
-# A copy of the license is located in the "LICENSE" file accompanying this source.
-#
-# Unless required by applicable law or agreed to in writing, software distributed
-# under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-# CONDITIONS OF ANY KIND, either express or implied. See the License for the
-# specific language governing permissions and limitations under the License.
-#
-
+import glob
 import os
 from enum import Enum
+from typing import Sequence
 
 import numpy as np
 import soundfile
+from numpy.typing import DTypeLike
 
 
 class Datasets(Enum):
     DEMAND = 'DEMAND'
-    LIBRI_SPEECH = "LibriSpeech"
+    LIBRI_SPEECH = 'LibriSpeech'
 
 
 class Dataset(object):
-    def __init__(self):
+    def __init__(self, paths: Sequence[str]) -> None:
+        if len(paths) == 0:
+            raise ValueError('no audio files found for %s, check the dataset path' % self)
+
+        self._paths = sorted(paths)
         self._random = np.random.RandomState(seed=778)
 
-    def get(self, index, dtype=np.int16):
-        pcm, sample_rate = soundfile.read(self._paths[index], dtype=dtype)
-        assert sample_rate == self.sample_rate()
+    def get(self, index: int, dtype: DTypeLike = np.int16) -> np.ndarray:
+        path = self._paths[index]
+        pcm, sample_rate = soundfile.read(path, dtype=dtype)
+        if sample_rate != self.sample_rate():
+            raise ValueError(
+                'expected a sample rate of %d but got %d for `%s`' % (self.sample_rate(), sample_rate, path))
 
         return pcm
 
-    def random(self, dtype=np.int16):
+    def random(self, dtype: DTypeLike = np.int16) -> np.ndarray:
         return self.get(self._random.randint(low=0, high=self.size()), dtype=dtype)
 
-    def size(self):
+    def size(self) -> int:
         return len(self._paths)
 
+    def __str__(self) -> str:
+        raise NotImplementedError()
+
     @staticmethod
-    def sample_rate():
+    def sample_rate() -> int:
         return 16000
 
     @classmethod
-    def create(cls, dataset, path):
+    def create(cls, dataset: Datasets, path: str) -> 'Dataset':
         if dataset is Datasets.DEMAND:
             return DEMANDDataset(path)
         elif dataset is Datasets.LIBRI_SPEECH:
             return LibriSpeechDataset(path)
         else:
-            raise ValueError("cannot create dataset of type '%s'", dataset.value)
-
-    @property
-    def _paths(self):
-        raise NotImplementedError()
+            raise ValueError('cannot create dataset of type `%s`' % dataset)
 
 
 class DEMANDDataset(Dataset):
-    def __init__(self, path):
-        super(DEMANDDataset, self).__init__()
+    BLOCKLIST = {
+        'DLIVING',
+        'OMEETING',
+        'PCAFETER',
+        'PRESTO',
+        'SCAFE',
+        'SPSQUARE',
+        'TBUS',
+        'TMETRO',
+    }
 
-        blocklist = [
-            "DLIVING",
-            "OMEETING",
-            "PCAFETER",
-            "PRESTO",
-            "SCAFE",
-            "SPSQUARE",
-            "TBUS",
-            "TMETRO",
-        ]
+    def __init__(self, path: str) -> None:
+        paths = glob.glob(os.path.join(glob.escape(path), '*', '*.wav'))
+        super().__init__([x for x in paths if os.path.basename(os.path.dirname(x)) not in self.BLOCKLIST])
 
-        self.__paths = list()
-        for noise_type in os.listdir(path):
-            if noise_type not in blocklist:
-                noise_dir = os.path.join(path, noise_type)
-                for audio_file in os.listdir(noise_dir):
-                    if 'wav' in audio_file:
-                        self.__paths.append(os.path.join(noise_dir, audio_file))
-        self.__paths.sort()
-
-    @property
-    def _paths(self):
-        return self.__paths
+    def __str__(self) -> str:
+        return Datasets.DEMAND.value
 
 
 class LibriSpeechDataset(Dataset):
-    def __init__(self, path):
-        super(LibriSpeechDataset, self).__init__()
+    def __init__(self, path: str) -> None:
+        super().__init__(glob.glob(os.path.join(glob.escape(path), '*', '*', '*.flac')))
 
-        self.__paths = list()
-        for speaker_id in os.listdir(path):
-            speaker_dir = os.path.join(path, speaker_id)
-            for chapter_id in os.listdir(speaker_dir):
-                chapter_dir = os.path.join(speaker_dir, chapter_id)
-                for audio_file in os.listdir(chapter_dir):
-                    if 'flac' in audio_file:
-                        self.__paths.append(os.path.join(chapter_dir, audio_file))
-        self.__paths.sort()
-
-    @property
-    def _paths(self):
-        return self.__paths
+    def __str__(self) -> str:
+        return Datasets.LIBRI_SPEECH.value

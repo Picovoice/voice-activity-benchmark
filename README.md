@@ -4,87 +4,180 @@
 
 Made in Vancouver, Canada by [Picovoice](https://picovoice.ai)
 
-The purpose of this benchmarking framework is to provide a scientific comparison between different voice activity
-engines in terms of accuracy metrics. While working on [Cobra](https://github.com/Picovoice/Cobra),
-we noted that there is a need for such a tool to empower customers to make data-driven decisions.
+This repo is a framework for benchmarking voice activity detection (VAD) engines in terms of accuracy and runtime.
 
+## Table of Contents
 
-# Data
+- [Data](#data)
+- [Metrics](#metrics)
+- [Engines](#engines)
+- [Usage](#usage)
+- [Results](#results)
 
-[LibriSpeech](http://www.openslr.org/12/) (test_clean portion) is used as the voice dataset.
-It can be downloaded from [OpenSLR](http://www.openslr.org/resources/12/test-clean.tar.gz).
+## Data
 
-In order to simulate real-world situations, the data is mixed with noise (at 0dB SNR). For this purpose, we use the
-[DEMAND](https://pubs.aip.org/asa/poma/article/19/1/035081/838946/The-Diverse-Environments-Multi-channel-Acoustic) dataset, which has noise recording in 18 different
-environments (e.g. kitchen, office, traffic, etc.). Recordings containing distinct voice data are filtered out.
-It can be downloaded from [Kaggle](https://www.kaggle.com/datasets/aanhari/demand-dataset).
+- [LibriSpeech](http://www.openslr.org/12/) `test-clean` is used as the voice dataset. It can be downloaded from
+  [OpenSLR](http://www.openslr.org/resources/12/test-clean.tar.gz).
+- [DEMAND](https://pubs.aip.org/asa/poma/article/19/1/035081/838946/The-Diverse-Environments-Multi-channel-Acoustic) is
+  used as the noise dataset. It has noise recordings from 18 different environments (e.g. kitchen, office, traffic). The
+  16 kHz version can be downloaded from [Kaggle](https://www.kaggle.com/datasets/aanhari/demand-dataset).
 
+To simulate real-world situations, the voice data is mixed with noise at a signal-to-noise ratio (SNR) of 0 dB. Noise
+environments containing distinct voice data are filtered out.
 
-# Voice Activity Engines
+## Metrics
 
-Three voice-activity engines are used:
-- [py-webrtcvad](https://github.com/wiseman/py-webrtcvad) (Python bindings to the WEBRTC VAD),
-which can be installed using [PyPI](https://pypi.org/project/webrtcvad/).
-- [Cobra](https://github.com/Picovoice/Cobra), which is included as submodules in this repository.
-- [Silero VAD](https://github.com/snakers4/silero-vad), which can be installed using [PyPI](https://pypi.org/project/silero-vad/). Version 5.1.
+### True Positive Rate
 
+True positive rate (TPR) is the number of voice frames detected as voice over the total number of voice frames.
 
-# Metric
+### False Positive Rate
 
-We measured the accuracy of the voice activity engines using false positive and true positive rates.
-The false positive rate is measured as the number of false positive frames detected over the total number of non-voice frames.
-Likewise, true positive rate is measured as the number of true positive frames detected over the total number of voice-frames.
-Using these definitions, we plot a receiver operating characteristic curve which can be used to characterize performance differences between engines.
+False positive rate (FPR) is the number of non-voice frames detected as voice over the total number of non-voice frames.
 
+### Receiver Operating Characteristic Curve
 
-# Usage
+The receiver operating characteristic (ROC) curve plots TPR against FPR over a range of detection thresholds. It can be
+used to characterize performance differences between engines.
 
-### Prerequisites
+### Real-Time Factor
 
-The benchmark has been developed on Ubuntu 18.04 with Python 3.8. Clone the repository using
+Real-time factor (RTF) is the ratio of processing time to audio length. An engine with a lower RTF is more
+computationally efficient.
 
-```bash
-git clone https://github.com/Picovoice/voice-activity-benchmark.git
+## Engines
+
+- [Picovoice Cobra](https://github.com/Picovoice/cobra)
+- [Silero VAD](https://github.com/snakers4/silero-vad)
+- [WebRTC VAD](https://github.com/wiseman/py-webrtcvad)
+
+The version of each engine is listed in [requirements.txt](requirements.txt).
+
+## Usage
+
+This benchmark has been developed and tested on `Ubuntu 22.04` using `Python 3.12`.
+
+1. Download the [LibriSpeech](http://www.openslr.org/resources/12/test-clean.tar.gz) and
+   [DEMAND](https://www.kaggle.com/datasets/aanhari/demand-dataset) datasets.
+2. Install the requirements:
+
+```console
+pip3 install -r requirements.txt
 ```
 
-Make sure the Python packages in the [requirements.txt](requirements.txt) are properly installed for your Python
-version as Python bindings are used for running the engines.
+### Accuracy Benchmark Usage
 
-### Running the Benchmark
+In the commands below, replace `${LIBRISPEECH_DATASET_PATH}` and `${DEMAND_DATASET_PATH}` with the paths to the
+datasets. The results are saved to the [results](results) folder.
 
-Usage information can be retrieved via
+The first run creates the mixed audio (`benchmark_speech.wav`) and its labels (`benchmark_labels.txt`), which are reused
+by later runs. Delete both files to create them again.
 
-```bash
-python benchmark.py -h
+#### Picovoice Cobra Instructions
+
+Replace `${PICOVOICE_ACCESS_KEY}` with your AccessKey from the [Picovoice Console](https://console.picovoice.ai/).
+
+```console
+python3 benchmark.py \
+--librispeech-dataset-path ${LIBRISPEECH_DATASET_PATH} \
+--demand-dataset-path ${DEMAND_DATASET_PATH} \
+--engine Cobra \
+--pv-access-key ${PICOVOICE_ACCESS_KEY}
 ```
 
-The runtime benchmark for C is contained in the [runtime](runtime) folder. Use the following commands to build and run the runtime benchmark:
-```bash
+#### Silero VAD Instructions
+
+```console
+python3 benchmark.py \
+--librispeech-dataset-path ${LIBRISPEECH_DATASET_PATH} \
+--demand-dataset-path ${DEMAND_DATASET_PATH} \
+--engine Silero
+```
+
+#### WebRTC VAD Instructions
+
+```console
+python3 benchmark.py \
+--librispeech-dataset-path ${LIBRISPEECH_DATASET_PATH} \
+--demand-dataset-path ${DEMAND_DATASET_PATH} \
+--engine WebRTC
+```
+
+#### Plotting the Results
+
+After running all three engines, use the following command to save the ROC curves to `results/plots` and print the
+results table:
+
+```console
+python3 plot.py
+```
+
+### Runtime Benchmark Usage
+
+In the commands below, replace `${WAV_PATH}` with the path to a 16 kHz WAV file.
+
+#### Python
+
+Replace `${ENGINE}` with `Cobra`, `Silero`, or `WebRTC`. `--pv-access-key` is only required for Cobra, which runs on a
+single CPU thread.
+
+```console
+python3 -m runtime.runtime_test \
+--wav-path ${WAV_PATH} \
+--engine ${ENGINE} \
+--pv-access-key ${PICOVOICE_ACCESS_KEY}
+```
+
+#### C
+
+The C runtime benchmark only supports Cobra. Replace `${COBRA_LIBRARY_PATH}` with the path to the Cobra library for your
+platform.
+
+```console
 git clone --recursive https://github.com/Picovoice/cobra.git runtime/cobra
 cmake -S runtime -B runtime/build && cmake --build runtime/build
-./runtime/build/cobra_runtime -l {COBRA_LIBRARY_PATH} -a {ACCESS_KEY} -w {TEST_WAVFILE_PATH}
+./runtime/build/cobra_runtime -l ${COBRA_LIBRARY_PATH} -a ${PICOVOICE_ACCESS_KEY} -w ${WAV_PATH}
 ```
 
-The runtime benchmark for Python can be run with the following command:
-```bash
-python3 -m runtime.runtime_test --wav_path {TEST_WAVFILE_PATH} --engine {"Cobra" | "Silero" | "WebRTC"} --access_key {ACCESS_KEY}
-```
+## Results
 
-# Results
+### Accuracy
 
-## Accuracy
+The results below were generated at an SNR of 0 dB, computed from the peak frame energy of the voice and noise.
 
-Below is the result of running the benchmark framework. The plots below shows the receiver operating characteristic curve
-of different engines. The top shows the overall graph. The bottom shows the top-left corner with a minimum true-positive rate of 50% and a maximum false-positive rate of 5%. The plots were generated with a signal-to-noise ratio of 0dB.
+#### ROC Curve
 
-![](doc/img/summary.png)
-![](doc/img/zoomed.png)
+![](results/plots/roc.png)
 
+#### ROC Curve (TPR above 50% and FPR below 5%)
 
-## Runtime
+![](results/plots/roc_zoomed.png)
 
-On a Raspberry Pi Zero, Cobra measured a realtime factor of `0.037`, or about `3.7%` CPU usage.
-On a laptop with an Intel® Core™ Ultra 7 155H, Cobra measured a realtime factor of `0.0002`.
-On an Ubuntu 22.04 machine with AMD CPU (`AMD Ryzen 9 5900X (12) @ 3.70GHz`), the following RTFs were recorded:
-![](doc/img/rtf.png)
+#### True Positive Rate at Fixed False Positive Rates
 
+| Engine | TPR at 1% FPR | TPR at 5% FPR |
+|:------:|:-------------:|:-------------:|
+| Cobra  |     95.6%     |     99.2%     |
+| Silero |     95.8%     |     99.1%     |
+| WebRTC |     35.9%     |     49.2%     |
+
+WebRTC VAD only has four operating points, so its values are linearly interpolated.
+
+### Runtime
+
+#### Engine Comparison
+
+Measured on an Ubuntu 22.04 machine with an AMD CPU (`AMD Ryzen 9 5900X (12) @ 3.70GHz`).
+
+| Engine | Language |   RTF    |
+|:------:|:--------:|:--------:|
+| Cobra  |    C     | 0.000399 |
+| Cobra  |  Python  | 0.00171  |
+| Silero |  Python  | 0.00429  |
+
+#### Cobra Real-Time Factor
+
+|               Device                |  RTF   |
+|:-----------------------------------:|:------:|
+|          Raspberry Pi Zero          | 0.037  |
+| Laptop (Intel® Core™ Ultra 7 155H)  | 0.0002 |

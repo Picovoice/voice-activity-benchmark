@@ -1,27 +1,20 @@
-#
-# Copyright 2021 Picovoice Inc.
-#
-# You may not use this file except in compliance with the license.
-# A copy of the license is located in the "LICENSE" file accompanying this source.
-#
-# Unless required by applicable law or agreed to in writing, software distributed
-# under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-# CONDITIONS OF ANY KIND, either express or implied. See the License for the
-# specific language governing permissions and limitations under the License.
-#
-
 from enum import Enum
+from typing import (
+    List,
+    Sequence,
+    Tuple
+)
 
 import numpy as np
 import soundfile
 
 from dataset import Dataset
 
-DEFAULT_SAMPLERATE = 16000
+DEFAULT_SAMPLERATE = Dataset.sample_rate()
 DEFAULT_FRAME_LEN = 512
 SILENCE_SEC = 20
-SILENCE_SAMPLES = DEFAULT_FRAME_LEN * ((SILENCE_SEC * DEFAULT_SAMPLERATE) // DEFAULT_FRAME_LEN)
-SILENCE_FRAMES = SILENCE_SAMPLES // DEFAULT_FRAME_LEN
+SILENCE_FRAMES = (SILENCE_SEC * DEFAULT_SAMPLERATE) // DEFAULT_FRAME_LEN
+SILENCE_SAMPLES = SILENCE_FRAMES * DEFAULT_FRAME_LEN
 
 
 class AudioLabels(Enum):
@@ -30,36 +23,38 @@ class AudioLabels(Enum):
     VOICE = 2
 
 
-def _pcm_energy(pcm):
+def _frame_energies(pcm: np.ndarray) -> np.ndarray:
     num_frames = pcm.size // DEFAULT_FRAME_LEN
+    frames = pcm[:(num_frames * DEFAULT_FRAME_LEN)].reshape((num_frames, DEFAULT_FRAME_LEN))
 
-    pcm_frames = pcm[:(num_frames * DEFAULT_FRAME_LEN)].reshape((num_frames, DEFAULT_FRAME_LEN))
-    frames_power = (pcm_frames ** 2).sum(axis=1)
-
-    return frames_power.max()
+    return (frames ** 2).sum(axis=1)
 
 
-def _speech_scale(speech, noise, snr_db):
+def _speech_scale(speech: np.ndarray, noise: np.ndarray, snr_db: float) -> float:
     assert speech.shape[0] == noise.shape[0]
 
-    speech_energy = _pcm_energy(speech)
+    speech_energy = _frame_energies(speech).max()
     if speech_energy == 0:
         return 0
 
-    return np.sqrt((_pcm_energy(noise) * (10 ** (snr_db / 10))) / speech_energy)
+    noise_energy = _frame_energies(noise).max()
+
+    return np.sqrt((noise_energy * (10 ** (snr_db / 10))) / speech_energy)
 
 
-def _max_abs(x):
+def _max_abs(x: np.ndarray) -> float:
     return max(np.max(x), np.abs(np.min(x)))
 
 
-def _mix_noise(speech_parts, noise_dataset, snr_db):
+def _mix_noise(speech_parts: Sequence[np.ndarray], noise_dataset: Dataset, snr_db: float) -> np.ndarray:
     speech_length = sum(len(x) for x in speech_parts)
 
     noise_parts = list()
-    while sum(x.size for x in noise_parts) < speech_length:
-        x = noise_dataset.random(dtype=np.float32)
-        noise_parts.append(x / _max_abs(x))
+    noise_length = 0
+    while noise_length < speech_length:
+        noise = noise_dataset.random(dtype=np.float32)
+        noise_parts.append(noise / _max_abs(noise))
+        noise_length += noise.size
 
     res = np.concatenate(noise_parts)[:speech_length]
 
@@ -73,70 +68,63 @@ def _mix_noise(speech_parts, noise_dataset, snr_db):
     return res
 
 
-def _energy_detect_speech_frames(pcm, voice_threshold=1e-2, silence_threshold=5e-4, radius=5):
+def _label_frames(
+        pcm: np.ndarray,
+        voice_threshold: float = 1e-2,
+        silence_threshold: float = 5e-4,
+        radius: int = 5) -> np.ndarray:
     pcm = np.copy(pcm)
     pcm[0] = 0
     pcm[1:] = pcm[1:] - 0.97 * pcm[:-1]
 
-    pcm = pcm[DEFAULT_FRAME_LEN:]
+    energies = _frame_energies(pcm[DEFAULT_FRAME_LEN:].astype(np.float64))
+    energies /= energies.max()
 
-    num_frames = pcm.size // DEFAULT_FRAME_LEN
-    frames = pcm[:num_frames * DEFAULT_FRAME_LEN].reshape((num_frames, DEFAULT_FRAME_LEN)).astype(np.float64)
-    powers = (frames ** 2).sum(axis=1)
-    powers /= powers.max()
+    labels = np.full(len(energies), AudioLabels.UNKNOWN.value, dtype=np.int16)
+    labels[energies >= voice_threshold] = AudioLabels.VOICE.value
+    labels[energies <= silence_threshold] = AudioLabels.SILENCE.value
 
-    labels = np.ones_like(powers, dtype=np.int16) * AudioLabels.UNKNOWN.value
-    labels[np.where(powers >= voice_threshold)] = AudioLabels.VOICE.value
-    labels[np.where(powers <= silence_threshold)] = AudioLabels.SILENCE.value
-
-    for x in range(len(labels)):
-        if labels[x] == AudioLabels.VOICE.value:
-            for y in range(radius):
-                if x + y < len(labels):
-                    if labels[x + y] != AudioLabels.VOICE.value:
-                        labels[x + y] = AudioLabels.UNKNOWN.value
-                if x - y >= 0:
-                    if labels[x - y] != AudioLabels.VOICE.value:
-                        labels[x - y] = AudioLabels.UNKNOWN.value
+    for i in np.flatnonzero(labels == AudioLabels.VOICE.value):
+        neighbours = labels[max(i - radius + 1, 0):(i + radius)]
+        neighbours[neighbours != AudioLabels.VOICE.value] = AudioLabels.UNKNOWN.value
 
     return labels
 
 
-def _assemble_speech(speech_dataset):
+def _assemble_speech(speech_dataset: Dataset) -> Tuple[List[np.ndarray], np.ndarray]:
     speech_parts = list()
-    speech_frames = list()
+    label_parts = list()
 
     silence_pcm = np.zeros(SILENCE_SAMPLES)
-    silence_frames = np.zeros(SILENCE_FRAMES)
+    silence_labels = np.full(SILENCE_FRAMES, AudioLabels.SILENCE.value, dtype=np.int16)
 
-    for idx in range(speech_dataset.size()):
-        pcm = speech_dataset.get(idx, dtype=np.float32)
-        if len(pcm) % DEFAULT_FRAME_LEN:
-            pcm = pcm[:-(len(pcm) % DEFAULT_FRAME_LEN)]
-        detected_speech_frames = _energy_detect_speech_frames(pcm=pcm)
+    for i in range(speech_dataset.size()):
+        pcm = speech_dataset.get(i, dtype=np.float32)
+        pcm = pcm[:(len(pcm) // DEFAULT_FRAME_LEN) * DEFAULT_FRAME_LEN]
+
+        labels = _label_frames(pcm)
         pcm = pcm[DEFAULT_FRAME_LEN:]
-        assert len(pcm) == (len(detected_speech_frames) * DEFAULT_FRAME_LEN)
-        speech_parts.append(pcm)
-        speech_frames = np.append(speech_frames, detected_speech_frames)
+        assert len(pcm) == (len(labels) * DEFAULT_FRAME_LEN)
 
-        speech_parts.append(silence_pcm)
-        speech_frames = np.append(speech_frames, silence_frames)
+        speech_parts.extend([pcm, silence_pcm])
+        label_parts.extend([labels, silence_labels])
 
-    return speech_parts, speech_frames
+    return speech_parts, np.concatenate(label_parts)
 
 
 def create_test_files(
-        speech_path,
-        label_path,
-        speech_dataset,
-        noise_dataset,
-        snr_db=0):
-    speech_parts, speech_frames = _assemble_speech(speech_dataset)
+        speech_path: str,
+        label_path: str,
+        speech_dataset: Dataset,
+        noise_dataset: Dataset,
+        snr_db: float = 0) -> None:
+    speech_parts, labels = _assemble_speech(speech_dataset)
+
     speech = _mix_noise(speech_parts, noise_dataset, snr_db)
     speech /= _max_abs(speech)
 
-    soundfile.write(speech_path, speech, samplerate=Dataset.sample_rate())
+    soundfile.write(speech_path, speech, samplerate=DEFAULT_SAMPLERATE)
 
     with open(label_path, 'w') as f:
-        for frame_label in speech_frames:
-            f.write('%d\n' % frame_label)
+        for label in labels:
+            f.write('%d\n' % label)

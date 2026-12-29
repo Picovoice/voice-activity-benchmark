@@ -1,17 +1,10 @@
-#
-# Copyright 2021-2025 Picovoice Inc.
-#
-# You may not use this file except in compliance with the license.
-# A copy of the license is located in the "LICENSE" file accompanying this source.
-#
-# Unless required by applicable law or agreed to in writing, software distributed
-# under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-# CONDITIONS OF ANY KIND, either express or implied. See the License for the
-# specific language governing permissions and limitations under the License.
-#
-
-from collections import namedtuple
 from enum import Enum
+from typing import (
+    Dict,
+    Hashable,
+    NamedTuple,
+    Optional
+)
 
 import numpy as np
 import pvcobra
@@ -26,123 +19,124 @@ from mixer import (
 
 
 class Engines(Enum):
-    WEBRTC = 'WebRTC'
     COBRA = 'Cobra'
     SILERO = 'Silero'
+    WEBRTC = 'WebRTC'
 
 
-ThresholdInfo = namedtuple('ThresholdInfo', 'min, max, step')
+class ThresholdInfo(NamedTuple):
+    min: float
+    max: float
+    step: float
 
 
 class Engine(object):
-    def process(self, pcm, frame_key):
+    def process(self, pcm: np.ndarray, frame_key: Hashable) -> bool:
         raise NotImplementedError()
 
-    def release(self):
+    def frame_length(self) -> int:
         raise NotImplementedError()
 
-    def __str__(self):
+    def release(self) -> None:
+        raise NotImplementedError()
+
+    def __str__(self) -> str:
         raise NotImplementedError()
 
     @staticmethod
-    def threshold_info(engine_type):
+    def threshold_info(engine_type: Engines) -> ThresholdInfo:
         if engine_type is Engines.COBRA:
+            return ThresholdInfo(0.0, 1.0, 0.005)
+        elif engine_type is Engines.SILERO:
             return ThresholdInfo(0.0, 1.0, 0.005)
         elif engine_type is Engines.WEBRTC:
             return ThresholdInfo(0, 3, 1)
-        elif engine_type is Engines.SILERO:
-            return ThresholdInfo(0.0, 1.0, 0.005)
         else:
-            raise ValueError("no threshold range for '%s'", engine_type.value)
+            raise ValueError('no threshold range for `%s`' % engine_type)
 
     @staticmethod
-    def create(engine, threshold, **kwargs):
-        if engine is Engines.COBRA:
-            if "access_key" not in kwargs:
-                TypeError("Cobra missing kwarg 'access_key'")
-            return CobraEngine(threshold, kwargs['access_key'])
-        elif engine is Engines.WEBRTC:
-            return WebRTCEngine(threshold)
-        elif engine is Engines.SILERO:
+    def create(engine_type: Engines, threshold: float, pv_access_key: Optional[str] = None) -> 'Engine':
+        if engine_type is Engines.COBRA:
+            if pv_access_key is None:
+                raise ValueError('`pv_access_key` is required for %s' % engine_type.value)
+            return CobraEngine(threshold, pv_access_key)
+        elif engine_type is Engines.SILERO:
             return SileroEngine(threshold)
+        elif engine_type is Engines.WEBRTC:
+            return WebRTCEngine(threshold)
         else:
-            raise ValueError("cannot create engine of type '%s'", engine.value)
+            raise ValueError('cannot create engine of type `%s`' % engine_type)
 
 
 class CobraEngine(Engine):
-    cache = dict()
+    _DEVICE = 'cpu:1'
+    _cache: Dict[Hashable, float] = dict()
 
-    def __init__(self, threshold, access_key):
-        self._cobra = pvcobra.create(access_key=access_key)
+    def __init__(self, threshold: float, pv_access_key: str) -> None:
+        self._cobra = pvcobra.create(access_key=pv_access_key, device=self._DEVICE)
         self._threshold = threshold
 
-    def process(self, pcm, frame_key):
+    def process(self, pcm: np.ndarray, frame_key: Hashable) -> bool:
         assert pcm.dtype == np.int16
 
-        if frame_key in self.cache:
-            voice_probability = self.cache[frame_key]
-        else:
-            voice_probability = self._cobra.process(pcm)
-            self.cache[frame_key] = voice_probability
+        if frame_key not in self._cache:
+            self._cache[frame_key] = self._cobra.process(pcm)
 
-        return voice_probability >= self._threshold
+        return self._cache[frame_key] >= self._threshold
 
-    def frame_length(self):
+    def frame_length(self) -> int:
         return self._cobra.frame_length
 
-    def release(self):
+    def release(self) -> None:
         self._cobra.delete()
 
-    def __str__(self):
-        return 'Cobra'
+    def __str__(self) -> str:
+        return Engines.COBRA.value
+
+
+class SileroEngine(Engine):
+    _cache: Dict[Hashable, float] = dict()
+
+    def __init__(self, threshold: float) -> None:
+        self._model = load_silero_vad(onnx=True)
+        self._threshold = threshold
+
+    def process(self, pcm: np.ndarray, frame_key: Hashable) -> bool:
+        assert pcm.dtype == np.int16
+
+        if frame_key not in self._cache:
+            pcm_float = pcm.astype(np.float32) / 32767.0
+            self._cache[frame_key] = self._model(torch.from_numpy(pcm_float), DEFAULT_SAMPLERATE).item()
+
+        return self._cache[frame_key] >= self._threshold
+
+    def frame_length(self) -> int:
+        assert DEFAULT_SAMPLERATE == 16000
+        return DEFAULT_FRAME_LEN
+
+    def release(self) -> None:
+        del self._model
+
+    def __str__(self) -> str:
+        return Engines.SILERO.value
 
 
 class WebRTCEngine(Engine):
     _FRAME_SEC = 0.03
 
-    def __init__(self, threshold):
+    def __init__(self, threshold: float) -> None:
         self._vad = webrtcvad.Vad(int(threshold))
 
-    def process(self, pcm, frame_key):
+    def process(self, pcm: np.ndarray, frame_key: Hashable) -> bool:
         assert pcm.dtype == np.int16
 
         return self._vad.is_speech(pcm.tobytes(), DEFAULT_SAMPLERATE)
 
-    def frame_length(self):
-        return int((DEFAULT_SAMPLERATE * self._FRAME_SEC))
+    def frame_length(self) -> int:
+        return int(DEFAULT_SAMPLERATE * self._FRAME_SEC)
 
-    def release(self):
+    def release(self) -> None:
         pass
 
-    def __str__(self):
-        return 'WebRTC'
-
-
-class SileroEngine(Engine):
-    cache = dict()
-
-    def __init__(self, threshold):
-        self._model = load_silero_vad(onnx=True)
-        self._threshold = threshold
-
-    def process(self, pcm, frame_key):
-        assert pcm.dtype == np.int16
-
-        if frame_key in self.cache:
-            voice_probability = self.cache[frame_key]
-        else:
-            pcm_float = pcm.astype(np.float32) / 32767.0
-            voice_probability = self._model(torch.from_numpy(pcm_float), DEFAULT_SAMPLERATE).item()
-            self.cache[frame_key] = voice_probability
-
-        return voice_probability >= self._threshold
-
-    def frame_length(self):
-        assert DEFAULT_SAMPLERATE == 16000
-        return DEFAULT_FRAME_LEN
-
-    def release(self):
-        del self._model
-
-    def __str__(self):
-        return 'Silero'
+    def __str__(self) -> str:
+        return Engines.WEBRTC.value
