@@ -2,7 +2,7 @@ matplotlib==3.10.6
 numpy==2.3.3
 onnxruntime==1.32.0
 pvcobra==4.0.0
-setuptools==80.9.0
+setuptools==84.1.0
 silero-vad==6.0.0
 soundfile==0.13.1
 webrtcvad==2.0.10
