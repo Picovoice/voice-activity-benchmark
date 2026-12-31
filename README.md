@@ -41,7 +41,7 @@ Using these definitions, we plot a receiver operating characteristic curve which
 
 ### Prerequisites
 
-The benchmark has been developed on Ubuntu 18.04 with Python 3.8. Clone the repository using
+The benchmark has been developed on Ubuntu 22.04 with Python 3.12. Clone the repository using
 
 ```bash
 git clone https://github.com/Picovoice/voice-activity-benchmark.git
