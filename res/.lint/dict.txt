@@ -31,3 +31,5 @@ xlim
 yaxis
 ylabel
 ylim
+onnxruntime
+setuptools
